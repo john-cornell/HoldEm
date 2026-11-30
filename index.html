@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -581,6 +581,27 @@ function alive(p){ return !p.out; }
 function inHand(p){ return alive(p) && !p.folded; }
 function activeCanBet(p){ return inHand(p) && !p.allin; }
 
+function nextAliveIdx(fromIdx){
+  const n = G.players.length;
+  for (let k=1; k<=n; k++){
+    const idx = (fromIdx + k) % n;
+    if (alive(G.players[idx])) return idx;
+  }
+  return fromIdx;
+}
+
+function blindIndices(){
+  const playable = G.players.filter(alive);
+  if (playable.length < 2) return { dIdx: G.dealer, sbIdx: -1, bbIdx: -1 };
+  const dIdx = alive(G.players[G.dealer]) ? G.dealer : nextAliveIdx(G.dealer);
+  if (playable.length === 2){
+    return { dIdx, sbIdx: dIdx, bbIdx: nextAliveIdx(dIdx) };
+  }
+  const sbIdx = nextAliveIdx(dIdx);
+  const bbIdx = nextAliveIdx(sbIdx);
+  return { dIdx, sbIdx, bbIdx };
+}
+
 function startHand(){
   clearTimers();
   document.getElementById('banner').classList.remove('show');
@@ -609,13 +630,18 @@ function startHand(){
   }
   G.players.forEach(p=>{ if(alive(p)){ p.hole=[G.deck.pop(),G.deck.pop()]; } });
   SFX.deal(); SFX.deal();
-  // blinds (heads-up: dealer is SB)
+  // rotate dealer button to next alive player each hand
+  if (G.handCount > 1 || !alive(G.players[G.dealer])){
+    G.dealer = nextAliveIdx(G.dealer);
+  }
+  // blinds (heads-up: dealer is SB, skipping busted players)
   const n = G.players.length;
-  const sb = n===2 ? G.players[G.dealer] : G.players[(G.dealer+1)%n];
-  const bb = n===2 ? G.players[(G.dealer+1)%n] : G.players[(G.dealer+2)%n];
+  const { sbIdx, bbIdx } = blindIndices();
+  const sb = G.players[sbIdx];
+  const bb = G.players[bbIdx];
   postBlind(sb, G.smallBlind); postBlind(bb, G.bigBlind);
-  G.currentBet = G.bigBlind; G.minRaise = G.bigBlind;
-  G.lastRaiser = G.players.indexOf(bb);
+  G.currentBet = Math.max(sb.bet, bb.bet); G.minRaise = G.bigBlind;
+  G.lastRaiser = bbIdx;
   let actIdx = (G.lastRaiser+1)%n;
   for (let k=0;k<n;k++){ if (activeCanBet(G.players[actIdx])) break; actIdx=(actIdx+1)%n; }
   G.toAct = actIdx;
@@ -779,8 +805,15 @@ function estimateEquity(p, trials){
 
 /* position relative to the button */
 function positionOf(p){
-  const n = G.players.length;
-  const off = (n + G.players.indexOf(p) - G.dealer) % n;
+  const aliveList = [];
+  const total = G.players.length;
+  for (let k=0; k<total; k++){
+    const q = G.players[(G.dealer + k) % total];
+    if (alive(q)) aliveList.push(q);
+  }
+  const n = aliveList.length;
+  const off = aliveList.indexOf(p);
+  if (off < 0 || n < 2) return 'early';
   if (n===2) return off===0 ? 'btn' : 'bb';
   if (off===0) return 'btn';
   if (off===1) return 'sb';
@@ -1258,11 +1291,11 @@ function chipstackHTML(amount, max){
 
 function render(){
   // role badges
-  const n = G.players.length;
-  const dIdx = G.dealer;
-  const sbIdx = n===2 ? dIdx : (dIdx+1)%n;
-  const bbIdx = n===2 ? (dIdx+1)%n : (dIdx+2)%n;
-  const roleOf = i => i===dIdx?'<span class="role-badge dealer">D</span>':i===sbIdx?'<span class="role-badge sb">SB</span>':i===bbIdx?'<span class="role-badge bb">BB</span>':'';
+  const { dIdx, sbIdx, bbIdx } = blindIndices();
+  const roleOf = i => {
+    if (i===dIdx && i===sbIdx) return '<span class="role-badge dealer">D</span><span class="role-badge sb">SB</span>';
+    return i===dIdx?'<span class="role-badge dealer">D</span>':i===sbIdx?'<span class="role-badge sb">SB</span>':i===bbIdx?'<span class="role-badge bb">BB</span>':'';
+  };
   document.getElementById('pot').textContent = G.pot;
   const comm = document.getElementById('community');
   comm.innerHTML = G.community.map(c=>cardHTML(c)).join('');
